@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import matplotlib.pyplot as plt
 import pandas as pd
-
+import numpy as np
 
 def fig_year_curve_by_season(daily_df: pd.DataFrame):
     fig, ax = plt.subplots(figsize=(10, 4))
@@ -81,42 +81,64 @@ def fig_scatter_temp_vs_rentals(daily_df: pd.DataFrame, season: str | None = Non
 
 
 def fig_demand_vs_calendar(daily_df: pd.DataFrame):
-    fig, ax = plt.subplots(figsize=(10, 4))
-    df_plot = daily_df.sort_values("day_of_year")
+    df = daily_df.copy()
 
-    ax.plot(df_plot["day_of_year"], df_plot["daily_rentals_smooth"], linewidth=2, label="Rentas diarias (media móvil)")
+    # 1) Asegura índice datetime
+    if "Date" in df.columns:
+        df["Date"] = pd.to_datetime(df["Date"], dayfirst=True)
+        df = df.set_index("Date")
+    elif "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"], dayfirst=True)
+        df = df.set_index("date")
+    else:
+        df.index = pd.to_datetime(df.index)
 
-    weekend_days = sorted(df_plot.loc[df_plot["is_weekend"], "day_of_year"].unique())
-    ranges = []
-    start = prev = None
-    for d in weekend_days:
-        if start is None:
-            start = prev = d
-        elif d == prev + 1:
-            prev = d
-        else:
-            ranges.append((start, prev))
-            start = prev = d
-    if start is not None:
-        ranges.append((start, prev))
+    # 2) Asegura columna de demanda diaria
+    # Ajusta el nombre si en tu df se llama distinto
+    y_raw = df["daily_rentals"] if "daily_rentals" in df.columns else df["Rented Bike Count"]
 
-    first = True
-    for a, b in ranges:
-        ax.axvspan(a - 0.5, b + 0.5, alpha=0.15, label="Fin de semana" if first else None)
-        first = False
+    # 3) Weekend robusto: Mon=0..Sun=6
+    weekday_arr = df.index.weekday
 
-    if "is_holiday" in df_plot.columns:
-        holiday_days = sorted(df_plot.loc[df_plot["is_holiday"], "day_of_year"].unique())
-        first = True
-        for d in holiday_days:
-            ax.axvline(d, linestyle="--", alpha=0.6, linewidth=1, label="Día festivo" if first else None)
-            first = False
+    is_weekend = (weekday_arr >= 5)
 
+    # 4) Holiday robusto (si viene como bool o como string)
+    if "is_holiday" in df.columns:
+        is_holiday = df["is_holiday"].astype(bool).to_numpy()
+    elif "Holiday" in df.columns:
+        is_holiday = (df["Holiday"].astype(str) == "Holiday").to_numpy()
+    else:
+        is_holiday = np.zeros(len(df), dtype=bool)
+
+    x = np.arange(len(df))
+    y = y_raw.rolling(7, center=True, min_periods=1).mean()
+
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.plot(x, y, label="Rentas diarias (media móvil)")
+
+    ymin, ymax = ax.get_ylim()
+
+    # 5) Sombreado de fin de semana (más visible y sin 365 spans)
+    ax.fill_between(
+        x, ymin, ymax,
+        where=is_weekend,
+        step="pre",
+        color="#1B5E20",
+        alpha=0.15,   # súbelo a 0.2–0.25 si aún se ve tenue
+        label="Fin de semana",
+    )
+
+    # 6) Festivos como líneas (con alpha moderado)
+    holiday_x = x[is_holiday]
+
+    added_label = False
+    for xi in holiday_x:
+        ax.axvline(xi, linestyle="--", alpha=0.35, label="Día festivo" if not added_label else None)
+        added_label = True
+
+    ax.set_title("Demanda diaria con fines de semana y festivos")
     ax.set_xlabel("Día del año")
     ax.set_ylabel("Demanda diaria (rentas)")
-    ax.set_title("Demanda diaria con fines de semana y festivos")
+    ax.legend()
 
-    handles, labels = ax.get_legend_handles_labels()
-    unique = dict(zip(labels, handles))
-    ax.legend(unique.values(), unique.keys(), loc="upper left")
     return fig
