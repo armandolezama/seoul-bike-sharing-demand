@@ -3,3 +3,5 @@ numpy
 matplotlib
 streamlit
 scipy
+scikit-learn
+joblib
